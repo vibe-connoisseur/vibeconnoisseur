@@ -21,6 +21,10 @@ const state = {
   // Every event from the feed, and the ones in the region the person picked.
   allEvents: [],
   events: [],
+  // Lounges from the sheet's Lounges tab, and the ones in the chosen region.
+  allLounges: [],
+  lounges: [],
+  loungeMarkers: new Map(),
   hub: "",
   markers: new Map(),
   date: "all",
@@ -313,6 +317,66 @@ function popupMarkup(event) {
     </div>
     <button type="button" class="popup-link" data-action="details" data-event-id="${safeText(event.id)}"><span>${ticketUrl ? "Details &amp; tickets" : "Details"}</span>${iconSvg("arrow-up-right")}</button>
   </article>`;
+}
+
+// ---------- Lounges ----------
+
+const LOUNGE_COLOR = "#3E86FF";
+
+function loungeLinks(lounge, className = "lounge-link") {
+  const instagram = safeUrl(lounge.instagramUrl);
+  const website = safeUrl(lounge.website);
+  return `${instagram ? `<a class="${className}" href="${instagram}" target="_blank" rel="noopener" data-external>Instagram ${iconSvg("arrow-up-right")}</a>` : ""}
+    ${website ? `<a class="${className}" href="${website}" target="_blank" rel="noopener" data-external>Website ${iconSvg("arrow-up-right")}</a>` : ""}`;
+}
+
+function loungeFacts(lounge) {
+  return [lounge.cuisine, lounge.averageSpend ? `Average spend ${lounge.averageSpend}` : "", lounge.city]
+    .filter(Boolean).map((fact) => `<span>${safeText(fact)}</span>`).join("");
+}
+
+function loungePopup(lounge) {
+  return `<article class="popup-card lounge-popup" style="--event-color:${LOUNGE_COLOR}">
+    <p class="popup-label">Lounge${lounge.city ? ` / ${safeText(lounge.city)}` : ""}</p>
+    <h2>${safeText(lounge.name)}</h2>
+    ${lounge.location ? `<p class="popup-meta">${safeText(lounge.location)}</p>` : ""}
+    <div class="popup-facts">${loungeFacts(lounge)}</div>
+    <div class="popup-actions">${loungeLinks(lounge, "popup-action")}</div>
+  </article>`;
+}
+
+function renderLoungeMarkers() {
+  state.loungeMarkers.forEach((marker) => marker.remove());
+  state.loungeMarkers.clear();
+  state.lounges.filter((lounge) => lounge.latitude != null && lounge.longitude != null).forEach((lounge) => {
+    const marker = L.marker([lounge.latitude, lounge.longitude], {
+      icon: L.divIcon({ className: "lounge-marker-wrap", html: '<div class="lounge-marker" aria-hidden="true"></div>', iconSize: [22, 22], iconAnchor: [11, 11], popupAnchor: [0, -10] }),
+      title: lounge.name,
+      riseOnHover: true,
+      zIndexOffset: -100,
+    }).addTo(map);
+    marker.bindPopup(loungePopup(lounge), {
+      closeButton: true,
+      maxWidth: 240,
+      // Room for the Browse events and Near me buttons over the top of the map.
+      autoPanPaddingTopLeft: L.point(20, window.innerWidth <= 760 ? 190 : 80),
+      autoPanPaddingBottomRight: L.point(20, 30),
+    });
+    state.loungeMarkers.set(lounge.id, marker);
+  });
+}
+
+// "Map" on a lounge card: open the map and the lounge's pin.
+function showLoungeOnMap(id) {
+  const marker = state.loungeMarkers.get(id);
+  if (!marker) return;
+  location.hash = "#map";
+  setTimeout(() => {
+    map.invalidateSize();
+    document.querySelector("#map").scrollIntoView({ block: "center" });
+    map.setView(marker.getLatLng(), 15, { animate: false });
+    marker.openPopup();
+  }, 450);
 }
 
 function renderMap(events, keepView = false) {
@@ -983,8 +1047,9 @@ async function loadEvents() {
     if (!response.ok) throw new Error(payload.error || "Unable to load events");
 
     state.allEvents = Array.isArray(payload.events) ? payload.events : [];
+    state.allLounges = Array.isArray(payload.lounges) ? payload.lounges : [];
     state.offline = false;
-    native.storage.set(CACHE_KEY, { events: state.allEvents, at: Date.now() });
+    native.storage.set(CACHE_KEY, { events: state.allEvents, lounges: state.allLounges, at: Date.now() });
     applyHub();
     elements.syncStatus.lastElementChild.textContent = `${state.events.length} events live in ${state.hub || "London"}`;
   } catch (error) {
@@ -992,6 +1057,7 @@ async function loadEvents() {
     if (cached?.events?.length && !state.allEvents.length) {
       const today = todayString();
       state.allEvents = cached.events.filter((event) => event.date >= today);
+      state.allLounges = Array.isArray(cached.lounges) ? cached.lounges : [];
       state.offline = true;
       applyHub();
       setStatus("Offline. Showing your last update", true);
@@ -1130,6 +1196,9 @@ window.VibeApp = {
   placeLine,
   priceLabel,
   areaLabel,
+  loungeLinks,
+  loungeFacts,
+  showLoungeOnMap,
   loadingMarkup,
   setBusy,
   afterPaint,
@@ -1161,6 +1230,9 @@ const hubElements = {
 function applyHub() {
   const hub = state.hub || "London";
   state.events = state.allEvents.filter((event) => (event.hub || "London") === hub);
+  // A lounge with no region yet (no location) shows in every region.
+  state.lounges = state.allLounges.filter((lounge) => (lounge.hub || hub) === hub);
+  renderLoungeMarkers();
   hubElements.button.querySelector("span").textContent = hub;
   hubElements.button.setAttribute("aria-label", `Region: ${hub}. Change region`);
   populateFilters();

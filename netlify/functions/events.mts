@@ -382,11 +382,128 @@ async function approvedSubmissions(): Promise<Array<{ row: number; record: Recor
   }
 }
 
+// ---------- Lounges ----------
+// The "Lounges" tab: Name | Cuisine | Average Spend | Instagram | Website |
+// Location | City. Returned alongside events (or alone with ?type=lounges).
+const DEFAULT_LOUNGES_GID = "909209401";
+
+type Lounge = {
+  id: string;
+  name: string;
+  cuisine: string;
+  averageSpend: string;
+  instagram: string;
+  instagramUrl: string;
+  website: string;
+  location: string;
+  postcode: string;
+  city: string;
+  hub: string;
+  latitude: number | null;
+  longitude: number | null;
+  approximateLocation: boolean;
+};
+
+// "@name", "name", "instagram.com/name" or a full link all become one handle.
+function instagramHandle(value: string): string {
+  return value.trim()
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, "")
+    .replace(/^(www\.)?instagram\.com\//i, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/^@/, "")
+    .replace(/[^a-z0-9._]/gi, "")
+    .slice(0, 30);
+}
+
+function websiteUrl(value: string): string {
+  const text = value.trim();
+  if (!text) return "";
+  const url = /^https?:\/\//i.test(text) ? text : `https://${text}`;
+  try {
+    const parsed = new URL(url);
+    return /^https?:$/.test(parsed.protocol) && parsed.hostname.includes(".") ? parsed.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
+function spendText(value: string): string {
+  const text = value.trim();
+  return /^\d+(\.\d{1,2})?$/.test(text) ? `£${text}` : text;
+}
+
+async function loadLounges(sheetUrl: string): Promise<Lounge[]> {
+  const gid = Netlify.env.get("GOOGLE_SHEET_LOUNGES_GID") || DEFAULT_LOUNGES_GID;
+  try {
+    const response = await fetch(sheetUrl.replace(/gid=\d+/, `gid=${gid}`), { headers: { Accept: "text/csv" } });
+    const text = await response.text();
+    if (!response.ok || /^\s*<(!doctype|html)/i.test(text)) {
+      console.error("Lounges tab skipped", response.status, "(is the Lounges tab published?)");
+      return [];
+    }
+    const rows = parseCsv(text);
+    if (rows.length < 2) return [];
+    const headers = rows[0].map(normalizeHeader);
+    const records = rows.slice(1)
+      .map((values) => Object.fromEntries(headers.map((header, column) => [header, (values[column] || "").trim()])) as Record<string, string>)
+      .filter((record) => record.name);
+    const postcodes = records.map((record) => extractPostcode(record.location || ""));
+    const { coordinates, approximate } = await geocodePostcodes(postcodes.filter(Boolean));
+    const seen = new Set<string>();
+    return records.map((record, index) => {
+      const location = record.location || "";
+      const postcode = postcodes[index];
+      let position = postcode ? coordinates.get(postcode) : undefined;
+      let isApproximate = Boolean(postcode && approximate.has(postcode));
+      const namedCity = Object.keys(CITY_CENTRES).find((name) => `${location} ${record.city || ""}`.toLowerCase().includes(name)) || "";
+      if (!position && namedCity) {
+        position = CITY_CENTRES[namedCity];
+        isApproximate = true;
+      }
+      const city = titleCase(record.city || "") || cityFromPostcode(postcode) || (namedCity ? titleCase(namedCity) : "");
+      // The region comes from the postcode, or failing that the city.
+      const cityArea = Object.entries(CITY_BY_AREA).find(([, name]) => name === city)?.[0] || "";
+      const hub = hubFromPostcode(postcode) || HUB_BY_AREA[cityArea] || (city === "London" ? "London" : "") || (city ? "" : "London");
+      const handle = instagramHandle(record.instagram || "");
+      let id = `lounge-${(record.name + " " + postcode).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+      while (seen.has(id)) id += "-2";
+      seen.add(id);
+      return {
+        id,
+        name: record.name.slice(0, 120),
+        cuisine: (record.cuisine || "").slice(0, 120),
+        averageSpend: spendText(record.average_spend || "").slice(0, 40),
+        instagram: handle,
+        instagramUrl: handle ? `https://instagram.com/${handle}` : "",
+        website: websiteUrl(record.website || ""),
+        location: location.slice(0, 200),
+        postcode,
+        city,
+        hub,
+        latitude: position ? position[0] : null,
+        longitude: position ? position[1] : null,
+        approximateLocation: isApproximate,
+      };
+    }).sort((first, second) => first.name.localeCompare(second.name));
+  } catch (error) {
+    console.error("Lounges tab could not be read", (error as Error).message);
+    return [];
+  }
+}
+
 export default async (request: Request) => {
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405 });
 
-  const debug = new URL(request.url).searchParams.has("debug");
+  const params = new URL(request.url).searchParams;
+  const debug = params.has("debug");
   const sheetUrl = Netlify.env.get("GOOGLE_SHEET_CSV_URL") || DEFAULT_SHEET_URL;
+  const cacheHeaders = { "Cache-Control": debug ? "no-store" : "public, max-age=60, s-maxage=300, stale-while-revalidate=600" };
+
+  // /api/events?type=lounges returns only the lounges.
+  if (params.get("type") === "lounges") {
+    return Response.json({ lounges: await loadLounges(sheetUrl), updatedAt: new Date().toISOString() }, { headers: cacheHeaders });
+  }
+  const loungesPromise = loadLounges(sheetUrl);
   const tabs = (Netlify.env.get("GOOGLE_SHEET_TABS") || DEFAULT_TABS).split(",")
     .map((entry) => entry.trim().split(":"))
     .filter(([gid, hub]) => /^\d+$/.test(gid || "") && hub)
@@ -538,19 +655,14 @@ export default async (request: Request) => {
 
     const payload: Record<string, unknown> = {
       events,
+      lounges: await loungesPromise,
       updatedAt: new Date().toISOString(),
       rowsInSheet: allRecords.length,
       skippedCount: skipped.length,
     };
     if (debug) payload.skipped = skipped;
 
-    return Response.json(payload, {
-      headers: {
-        "Cache-Control": debug
-          ? "no-store"
-          : "public, max-age=60, s-maxage=300, stale-while-revalidate=600",
-      },
-    });
+    return Response.json(payload, { headers: cacheHeaders });
   } catch (error) {
     console.error("Unable to read the event sheet", error instanceof Error ? error.message : "Unknown error");
     return Response.json({ error: "The event sheet could not be loaded right now." }, { status: 502 });

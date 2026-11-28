@@ -5,7 +5,7 @@
   if (!app) return;
   const { safeText, safeUrl, colorFor, native } = app;
 
-  const TABS = ["discover", "tonight", "weekend", "following", "map", "search"];
+  const TABS = ["discover", "tonight", "weekend", "lounges", "following", "map", "search"];
   // Pages reached from the menu rather than a tab.
   const PAGES = ["saved"];
   const VIEWS = [...TABS, ...PAGES];
@@ -21,6 +21,8 @@
     discoverFeed: document.querySelector("#discoverFeed"),
     tonightFeed: document.querySelector("#tonightFeed"),
     weekendFeed: document.querySelector("#weekendFeed"),
+    loungesFeed: document.querySelector("#loungesFeed"),
+    loungeRail: document.querySelector("#loungeRail"),
     following: document.querySelector("#followingView"),
     newsSection: document.querySelector("#newsSection"),
     newsFilters: document.querySelector("#newsFilters"),
@@ -197,13 +199,73 @@
     if (event.key === "Enter") ui.searchInput.blur();
   });
 
+  // ---------- Lounges ----------
+
+  let loungeCuisine = "all";
+
+  function loungeCard(lounge) {
+    const onMap = lounge.latitude != null && app.state.loungeMarkers.has(lounge.id);
+    return `<article class="lounge-card">
+      <p class="lounge-kicker">${safeText(lounge.city || "Lounge")}</p>
+      <h3>${safeText(lounge.name)}</h3>
+      <div class="lounge-facts">${app.loungeFacts({ ...lounge, city: "" })}</div>
+      ${lounge.location ? `<p class="lounge-location">${safeText(lounge.location)}</p>` : ""}
+      <div class="lounge-actions">
+        ${app.loungeLinks(lounge)}
+        ${onMap ? `<button type="button" class="lounge-link" data-lounge-map="${safeText(lounge.id)}">Map</button>` : ""}
+      </div>
+    </article>`;
+  }
+
+  function cuisinesOf(lounges) {
+    return [...new Set(lounges.flatMap((lounge) => String(lounge.cuisine || "").split(/,|\/|&| and /i).map((item) => item.trim()).filter(Boolean)))]
+      .sort((first, second) => first.localeCompare(second));
+  }
+
+  function renderLounges() {
+    const lounges = app.state.lounges || [];
+    const cuisines = cuisinesOf(lounges);
+    if (loungeCuisine !== "all" && !cuisines.includes(loungeCuisine)) loungeCuisine = "all";
+    const shown = loungeCuisine === "all" ? lounges : lounges.filter((lounge) => String(lounge.cuisine || "").toLowerCase().includes(loungeCuisine.toLowerCase()));
+    const region = app.state.hub || "London";
+    ui.loungesFeed.innerHTML = lounges.length
+      ? `${sectionHead(`Lounges in ${region}`, lounges.length)}
+         ${cuisines.length > 1 ? `<div class="lounge-filters" role="tablist" aria-label="Cuisine">${["all", ...cuisines].map((cuisine) =>
+           `<button type="button" role="tab" class="${loungeCuisine === cuisine ? "is-active" : ""}" aria-selected="${loungeCuisine === cuisine}" data-lounge-cuisine="${safeText(cuisine)}">${cuisine === "all" ? "All" : safeText(cuisine)}</button>`).join("")}</div>` : ""}
+         <div class="lounge-grid">${shown.map(loungeCard).join("")}</div>`
+      : emptyFeed(`Lounges in ${region}`, "Lounges for this region are coming soon.");
+  }
+
+  // A short rail of lounges on Discover, linking to the Lounges tab.
+  function renderLoungeRail() {
+    const lounges = app.state.lounges || [];
+    ui.loungeRail.hidden = !lounges.length;
+    if (!lounges.length) return;
+    ui.loungeRail.innerHTML = `${sectionHead("Lounges", lounges.length, '<a class="section-link" href="#lounges">See all &rarr;</a>')}
+      <div class="lounge-rail">${lounges.slice(0, 10).map(loungeCard).join("")}</div>`;
+  }
+
+  document.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-lounge-cuisine]");
+    if (chip) {
+      loungeCuisine = chip.dataset.loungeCuisine;
+      return renderLounges();
+    }
+    const mapButton = event.target.closest("[data-lounge-map]");
+    if (mapButton) app.showLoungeOnMap(mapButton.dataset.loungeMap);
+  });
+
   function renderFollowing() {
     if (window.VibeSocial) window.VibeSocial.renderFollowing(ui.following);
     else ui.following.innerHTML = emptyFeed("Following", "Loading...");
   }
 
   function renderCurrent() {
-    if (current === "discover") renderDiscover();
+    if (current === "discover") {
+      renderDiscover();
+      renderLoungeRail();
+    }
+    if (current === "lounges") renderLounges();
     if (current === "tonight") renderTonight();
     if (current === "weekend") renderWeekend();
     if (current === "following") renderFollowing();
