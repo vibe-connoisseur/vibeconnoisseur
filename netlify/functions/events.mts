@@ -384,7 +384,7 @@ async function approvedSubmissions(): Promise<Array<{ row: number; record: Recor
 
 // ---------- Lounges ----------
 // The "Lounges" tab: Name | Cuisine | Average Spend | Instagram | Website |
-// Location | City. Returned alongside events (or alone with ?type=lounges).
+// Location | City | Photos. Returned alongside events (or alone with ?type=lounges).
 const DEFAULT_LOUNGES_GID = "909209401";
 
 type Lounge = {
@@ -402,6 +402,7 @@ type Lounge = {
   latitude: number | null;
   longitude: number | null;
   approximateLocation: boolean;
+  photos: string[];
 };
 
 // "@name", "name", "instagram.com/name" or a full link all become one handle.
@@ -432,6 +433,91 @@ function spendText(value: string): string {
   return /^\d+(\.\d{1,2})?$/.test(text) ? `£${text}` : text;
 }
 
+// ---------- Lounge photos ----------
+// The Photos column holds a public Google Drive folder link (every image in
+// it is used, ordered by file name, the first is the cover), or one or more
+// Drive file links or direct image links separated by commas or spaces.
+const MAX_LOUNGE_PHOTOS = 12;
+const FOLDER_CACHE_MS = 60 * 60 * 1000;
+const folderCache = new Map<string, { at: number; ids: string[] }>();
+const IMAGE_NAME = /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i;
+
+function drivePhotoUrl(fileId: string): string {
+  return `https://lh3.googleusercontent.com/d/${fileId}=w1200`;
+}
+
+function driveFolderId(value: string): string {
+  return value.match(/drive\.google\.com\/(?:drive\/(?:u\/\d+\/)?folders\/|embeddedfolderview\?id=|open\?id=)([\w-]{10,})/i)?.[1] || "";
+}
+
+function driveFileId(value: string): string {
+  return value.match(/drive\.google\.com\/(?:file\/d\/|uc\?(?:[^ ]*&)?id=|thumbnail\?(?:[^ ]*&)?id=)([\w-]{10,})/i)?.[1]
+    || value.match(/lh3\.googleusercontent\.com\/d\/([\w-]{10,})/i)?.[1]
+    || "";
+}
+
+function decodeHtml(text: string): string {
+  return text.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+}
+
+// With GOOGLE_DRIVE_API_KEY set, the official Drive API lists the folder.
+// Without it, the public folder view page is read instead.
+async function listFolderImages(folderId: string): Promise<string[]> {
+  const cached = folderCache.get(folderId);
+  if (cached && Date.now() - cached.at < FOLDER_CACHE_MS) return cached.ids;
+  let files: { id: string; name: string }[] = [];
+  const apiKey = Netlify.env.get("GOOGLE_DRIVE_API_KEY");
+  try {
+    if (apiKey) {
+      const query = encodeURIComponent(`'${folderId}' in parents and mimeType contains 'image/' and trashed = false`);
+      const response = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&pageSize=100&orderBy=name_natural&key=${apiKey}`);
+      if (response.ok) {
+        files = ((await response.json()).files || []) as { id: string; name: string }[];
+      } else {
+        console.error("Lounge photo folder not listed", folderId, response.status);
+      }
+    } else {
+      const response = await fetch(`https://drive.google.com/embeddedfolderview?id=${folderId}`, { headers: { "Accept-Language": "en-GB" } });
+      const html = await response.text();
+      if (response.ok) {
+        const pattern = /id="entry-([\w-]{10,})"[\s\S]*?class="flip-entry-title"[^>]*>([^<]*)</g;
+        for (const match of html.matchAll(pattern)) files.push({ id: match[1], name: decodeHtml(match[2]).trim() });
+        files = files.filter((file) => IMAGE_NAME.test(file.name));
+      } else {
+        console.error("Lounge photo folder not read", folderId, response.status, "(is it shared as Anyone with the link?)");
+      }
+    }
+  } catch (error) {
+    console.error("Lounge photo folder failed", folderId, (error as Error).message);
+  }
+  const ids = files
+    .sort((first, second) => first.name.localeCompare(second.name, "en", { numeric: true, sensitivity: "base" }))
+    .map((file) => file.id)
+    .slice(0, MAX_LOUNGE_PHOTOS);
+  folderCache.set(folderId, { at: Date.now(), ids });
+  return ids;
+}
+
+async function loungePhotos(value: string): Promise<string[]> {
+  const text = (value || "").trim();
+  if (!text) return [];
+  const photos: string[] = [];
+  for (const part of text.split(/[\s,]+/).filter(Boolean)) {
+    const folderId = driveFolderId(part);
+    if (folderId) {
+      photos.push(...(await listFolderImages(folderId)).map(drivePhotoUrl));
+      continue;
+    }
+    const fileId = driveFileId(part);
+    if (fileId) {
+      photos.push(drivePhotoUrl(fileId));
+      continue;
+    }
+    if (/^https:\/\/[^\s]+$/i.test(part)) photos.push(part);
+  }
+  return [...new Set(photos)].slice(0, MAX_LOUNGE_PHOTOS);
+}
+
 async function loadLounges(sheetUrl: string): Promise<Lounge[]> {
   const gid = Netlify.env.get("GOOGLE_SHEET_LOUNGES_GID") || DEFAULT_LOUNGES_GID;
   try {
@@ -448,7 +534,10 @@ async function loadLounges(sheetUrl: string): Promise<Lounge[]> {
       .map((values) => Object.fromEntries(headers.map((header, column) => [header, (values[column] || "").trim()])) as Record<string, string>)
       .filter((record) => record.name);
     const postcodes = records.map((record) => extractPostcode(record.location || ""));
-    const { coordinates, approximate } = await geocodePostcodes(postcodes.filter(Boolean));
+    const [{ coordinates, approximate }, photoLists] = await Promise.all([
+      geocodePostcodes(postcodes.filter(Boolean)),
+      Promise.all(records.map((record) => loungePhotos(record.photos || record.photo || record.pictures || record.images || ""))),
+    ]);
     const seen = new Set<string>();
     return records.map((record, index) => {
       const location = record.location || "";
@@ -483,6 +572,7 @@ async function loadLounges(sheetUrl: string): Promise<Lounge[]> {
         latitude: position ? position[0] : null,
         longitude: position ? position[1] : null,
         approximateLocation: isApproximate,
+        photos: photoLists[index],
       };
     }).sort((first, second) => first.name.localeCompare(second.name));
   } catch (error) {

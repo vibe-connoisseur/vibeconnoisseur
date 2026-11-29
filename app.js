@@ -336,7 +336,9 @@ function loungeFacts(lounge) {
 }
 
 function loungePopup(lounge) {
+  const cover = (Array.isArray(lounge.photos) ? lounge.photos : []).find((url) => /^https:\/\//.test(url));
   return `<article class="popup-card lounge-popup" style="--event-color:${LOUNGE_COLOR}">
+    ${cover ? `<img class="lounge-popup-photo" src="${safeText(cover)}" alt="${safeText(lounge.name)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
     <p class="popup-label">Lounge${lounge.city ? ` / ${safeText(lounge.city)}` : ""}</p>
     <h2>${safeText(lounge.name)}</h2>
     ${lounge.location ? `<p class="popup-meta">${safeText(lounge.location)}</p>` : ""}
@@ -359,8 +361,8 @@ function renderLoungeMarkers() {
       closeButton: true,
       maxWidth: 240,
       // Room for the Browse events and Near me buttons over the top of the map.
-      autoPanPaddingTopLeft: L.point(20, window.innerWidth <= 760 ? 190 : 80),
-      autoPanPaddingBottomRight: L.point(20, 30),
+      autoPanPaddingTopLeft: L.point(20, window.innerWidth <= 760 ? 145 : 80),
+      autoPanPaddingBottomRight: L.point(20, 56),
     });
     state.loungeMarkers.set(lounge.id, marker);
   });
