@@ -5,7 +5,7 @@
   if (!app) return;
   const { safeText, safeUrl, colorFor, native } = app;
 
-  const TABS = ["discover", "tonight", "weekend", "following", "map", "search"];
+  const TABS = ["discover", "tonight", "weekend", "lounges", "following", "map", "search"];
   // Pages reached from the menu rather than a tab.
   const PAGES = ["saved"];
   const VIEWS = [...TABS, ...PAGES];
@@ -21,6 +21,8 @@
     discoverFeed: document.querySelector("#discoverFeed"),
     tonightFeed: document.querySelector("#tonightFeed"),
     weekendFeed: document.querySelector("#weekendFeed"),
+    loungesFeed: document.querySelector("#loungesFeed"),
+    loungeRail: document.querySelector("#loungeRail"),
     following: document.querySelector("#followingView"),
     newsSection: document.querySelector("#newsSection"),
     newsFilters: document.querySelector("#newsFilters"),
@@ -197,13 +199,125 @@
     if (event.key === "Enter") ui.searchInput.blur();
   });
 
+  // ---------- Lounges ----------
+
+  let loungeCuisine = "all";
+
+  // Cover photo, or a swipeable gallery when the lounge has more than one.
+  function loungeGallery(lounge, coverOnly) {
+    const photos = (Array.isArray(lounge.photos) ? lounge.photos : []).filter((url) => /^https:\/\//.test(url));
+    if (!photos.length) return "";
+    const shown = coverOnly ? photos.slice(0, 1) : photos;
+    const label = safeText(lounge.name);
+    return `<div class="lounge-gallery" data-lounge-gallery>
+      <div class="lounge-gallery-track">${shown.map((url, index) =>
+        `<img src="${safeText(url)}" alt="${label}${shown.length > 1 ? ` photo ${index + 1}` : ""}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-lounge-photo>`).join("")}</div>
+      ${shown.length > 1 ? `<button type="button" class="lounge-gallery-step is-prev" data-gallery-step="-1" aria-label="Previous photo">&lsaquo;</button>
+      <button type="button" class="lounge-gallery-step is-next" data-gallery-step="1" aria-label="Next photo">&rsaquo;</button>
+      <span class="lounge-gallery-count" aria-live="polite">1 / ${shown.length}</span>` : ""}
+      ${coverOnly && photos.length > 1 ? `<span class="lounge-gallery-count">${photos.length} photos</span>` : ""}
+    </div>`;
+  }
+
+  function loungeCard(lounge, coverOnly = false) {
+    const onMap = lounge.latitude != null && app.state.loungeMarkers.has(lounge.id);
+    const gallery = loungeGallery(lounge, coverOnly === true);
+    return `<article class="lounge-card${gallery ? " has-photos" : ""}">
+      ${gallery}
+      <p class="lounge-kicker">${safeText(lounge.city || "Lounge")}</p>
+      <h3>${safeText(lounge.name)}</h3>
+      <div class="lounge-facts">${app.loungeFacts({ ...lounge, city: "" })}</div>
+      ${lounge.location ? `<p class="lounge-location">${safeText(lounge.location)}</p>` : ""}
+      <div class="lounge-actions">
+        ${app.loungeLinks(lounge)}
+        ${onMap ? `<button type="button" class="lounge-link" data-lounge-map="${safeText(lounge.id)}">Map</button>` : ""}
+      </div>
+    </article>`;
+  }
+
+  function cuisinesOf(lounges) {
+    return [...new Set(lounges.flatMap((lounge) => String(lounge.cuisine || "").split(/,|\/|&| and /i).map((item) => item.trim()).filter(Boolean)))]
+      .sort((first, second) => first.localeCompare(second));
+  }
+
+  function renderLounges() {
+    const lounges = app.state.lounges || [];
+    const cuisines = cuisinesOf(lounges);
+    if (loungeCuisine !== "all" && !cuisines.includes(loungeCuisine)) loungeCuisine = "all";
+    const shown = loungeCuisine === "all" ? lounges : lounges.filter((lounge) => String(lounge.cuisine || "").toLowerCase().includes(loungeCuisine.toLowerCase()));
+    const region = app.state.hub || "London";
+    ui.loungesFeed.innerHTML = lounges.length
+      ? `${sectionHead(`Lounges in ${region}`, lounges.length)}
+         ${cuisines.length > 1 ? `<div class="lounge-filters" role="tablist" aria-label="Cuisine">${["all", ...cuisines].map((cuisine) =>
+           `<button type="button" role="tab" class="${loungeCuisine === cuisine ? "is-active" : ""}" aria-selected="${loungeCuisine === cuisine}" data-lounge-cuisine="${safeText(cuisine)}">${cuisine === "all" ? "All" : safeText(cuisine)}</button>`).join("")}</div>` : ""}
+         <div class="lounge-grid">${shown.map((lounge) => loungeCard(lounge)).join("")}</div>`
+      : emptyFeed(`Lounges in ${region}`, "Lounges for this region are coming soon.");
+  }
+
+  // A short rail of lounges on Discover, linking to the Lounges tab.
+  function renderLoungeRail() {
+    const lounges = app.state.lounges || [];
+    ui.loungeRail.hidden = !lounges.length;
+    if (!lounges.length) return;
+    ui.loungeRail.innerHTML = `${sectionHead("Lounges", lounges.length, '<a class="section-link" href="#lounges">See all &rarr;</a>')}
+      <div class="lounge-rail">${lounges.slice(0, 10).map((lounge) => loungeCard(lounge, true)).join("")}</div>`;
+  }
+
+  document.addEventListener("click", (event) => {
+    const chip = event.target.closest("[data-lounge-cuisine]");
+    if (chip) {
+      loungeCuisine = chip.dataset.loungeCuisine;
+      return renderLounges();
+    }
+    const step = event.target.closest("[data-gallery-step]");
+    if (step) {
+      const track = step.closest("[data-lounge-gallery]").querySelector(".lounge-gallery-track");
+      track.scrollBy({ left: track.clientWidth * Number(step.dataset.galleryStep), behavior: "smooth" });
+      return;
+    }
+    const mapButton = event.target.closest("[data-lounge-map]");
+    if (mapButton) app.showLoungeOnMap(mapButton.dataset.loungeMap);
+  });
+
+  // Photo counter follows the swipe.
+  document.addEventListener("scroll", (event) => {
+    const track = event.target;
+    if (!(track instanceof Element) || !track.classList.contains("lounge-gallery-track")) return;
+    const count = track.parentElement.querySelector(".lounge-gallery-count");
+    const total = track.querySelectorAll("img").length;
+    if (count && total > 1) count.textContent = `${Math.min(total, Math.round(track.scrollLeft / Math.max(1, track.clientWidth)) + 1)} / ${total}`;
+  }, true);
+
+  // A photo that fails to load is dropped; an empty gallery is removed.
+  document.addEventListener("error", (event) => {
+    const image = event.target;
+    if (!(image instanceof HTMLImageElement) || !image.hasAttribute("data-lounge-photo")) return;
+    const gallery = image.closest("[data-lounge-gallery]");
+    image.remove();
+    if (!gallery) return;
+    const left = gallery.querySelectorAll("img").length;
+    if (!left) {
+      gallery.closest(".lounge-card")?.classList.remove("has-photos");
+      gallery.remove();
+    } else if (left === 1) {
+      gallery.querySelectorAll(".lounge-gallery-step, .lounge-gallery-count").forEach((item) => item.remove());
+    } else {
+      const count = gallery.querySelector(".lounge-gallery-count");
+      if (count && count.textContent.includes("/")) count.textContent = `1 / ${left}`;
+    }
+  }, true);
+
   function renderFollowing() {
     if (window.VibeSocial) window.VibeSocial.renderFollowing(ui.following);
     else ui.following.innerHTML = emptyFeed("Following", "Loading...");
   }
 
   function renderCurrent() {
-    if (current === "discover") renderDiscover();
+    if (current === "discover") {
+      renderDiscover();
+      renderLoungeRail();
+    }
+    if (current === "lounges") renderLounges();
     if (current === "tonight") renderTonight();
     if (current === "weekend") renderWeekend();
     if (current === "following") renderFollowing();

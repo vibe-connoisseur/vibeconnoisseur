@@ -382,11 +382,218 @@ async function approvedSubmissions(): Promise<Array<{ row: number; record: Recor
   }
 }
 
+// ---------- Lounges ----------
+// The "Lounges" tab: Name | Cuisine | Average Spend | Instagram | Website |
+// Location | City | Photos. Returned alongside events (or alone with ?type=lounges).
+const DEFAULT_LOUNGES_GID = "909209401";
+
+type Lounge = {
+  id: string;
+  name: string;
+  cuisine: string;
+  averageSpend: string;
+  instagram: string;
+  instagramUrl: string;
+  website: string;
+  location: string;
+  postcode: string;
+  city: string;
+  hub: string;
+  latitude: number | null;
+  longitude: number | null;
+  approximateLocation: boolean;
+  photos: string[];
+};
+
+// "@name", "name", "instagram.com/name" or a full link all become one handle.
+function instagramHandle(value: string): string {
+  return value.trim()
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, "")
+    .replace(/^(www\.)?instagram\.com\//i, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/^@/, "")
+    .replace(/[^a-z0-9._]/gi, "")
+    .slice(0, 30);
+}
+
+function websiteUrl(value: string): string {
+  const text = value.trim();
+  if (!text) return "";
+  const url = /^https?:\/\//i.test(text) ? text : `https://${text}`;
+  try {
+    const parsed = new URL(url);
+    return /^https?:$/.test(parsed.protocol) && parsed.hostname.includes(".") ? parsed.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
+function spendText(value: string): string {
+  const text = value.trim();
+  return /^\d+(\.\d{1,2})?$/.test(text) ? `£${text}` : text;
+}
+
+// ---------- Lounge photos ----------
+// The Photos column holds a public Google Drive folder link (every image in
+// it is used, ordered by file name, the first is the cover), or one or more
+// Drive file links or direct image links separated by commas or spaces.
+const MAX_LOUNGE_PHOTOS = 12;
+const FOLDER_CACHE_MS = 60 * 60 * 1000;
+const folderCache = new Map<string, { at: number; ids: string[] }>();
+const IMAGE_NAME = /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i;
+
+function drivePhotoUrl(fileId: string): string {
+  return `https://lh3.googleusercontent.com/d/${fileId}=w1200`;
+}
+
+function driveFolderId(value: string): string {
+  return value.match(/drive\.google\.com\/(?:drive\/(?:u\/\d+\/)?folders\/|embeddedfolderview\?id=|open\?id=)([\w-]{10,})/i)?.[1] || "";
+}
+
+function driveFileId(value: string): string {
+  return value.match(/drive\.google\.com\/(?:file\/d\/|uc\?(?:[^ ]*&)?id=|thumbnail\?(?:[^ ]*&)?id=)([\w-]{10,})/i)?.[1]
+    || value.match(/lh3\.googleusercontent\.com\/d\/([\w-]{10,})/i)?.[1]
+    || "";
+}
+
+function decodeHtml(text: string): string {
+  return text.replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+}
+
+// With GOOGLE_DRIVE_API_KEY set, the official Drive API lists the folder.
+// Without it, the public folder view page is read instead.
+async function listFolderImages(folderId: string): Promise<string[]> {
+  const cached = folderCache.get(folderId);
+  if (cached && Date.now() - cached.at < FOLDER_CACHE_MS) return cached.ids;
+  let files: { id: string; name: string }[] = [];
+  const apiKey = Netlify.env.get("GOOGLE_DRIVE_API_KEY");
+  try {
+    if (apiKey) {
+      const query = encodeURIComponent(`'${folderId}' in parents and mimeType contains 'image/' and trashed = false`);
+      const response = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&pageSize=100&orderBy=name_natural&key=${apiKey}`);
+      if (response.ok) {
+        files = ((await response.json()).files || []) as { id: string; name: string }[];
+      } else {
+        console.error("Lounge photo folder not listed", folderId, response.status);
+      }
+    } else {
+      const response = await fetch(`https://drive.google.com/embeddedfolderview?id=${folderId}`, { headers: { "Accept-Language": "en-GB" } });
+      const html = await response.text();
+      if (response.ok) {
+        const pattern = /id="entry-([\w-]{10,})"[\s\S]*?class="flip-entry-title"[^>]*>([^<]*)</g;
+        for (const match of html.matchAll(pattern)) files.push({ id: match[1], name: decodeHtml(match[2]).trim() });
+        files = files.filter((file) => IMAGE_NAME.test(file.name));
+      } else {
+        console.error("Lounge photo folder not read", folderId, response.status, "(is it shared as Anyone with the link?)");
+      }
+    }
+  } catch (error) {
+    console.error("Lounge photo folder failed", folderId, (error as Error).message);
+  }
+  const ids = files
+    .sort((first, second) => first.name.localeCompare(second.name, "en", { numeric: true, sensitivity: "base" }))
+    .map((file) => file.id)
+    .slice(0, MAX_LOUNGE_PHOTOS);
+  folderCache.set(folderId, { at: Date.now(), ids });
+  return ids;
+}
+
+async function loungePhotos(value: string): Promise<string[]> {
+  const text = (value || "").trim();
+  if (!text) return [];
+  const photos: string[] = [];
+  for (const part of text.split(/[\s,]+/).filter(Boolean)) {
+    const folderId = driveFolderId(part);
+    if (folderId) {
+      photos.push(...(await listFolderImages(folderId)).map(drivePhotoUrl));
+      continue;
+    }
+    const fileId = driveFileId(part);
+    if (fileId) {
+      photos.push(drivePhotoUrl(fileId));
+      continue;
+    }
+    if (/^https:\/\/[^\s]+$/i.test(part)) photos.push(part);
+  }
+  return [...new Set(photos)].slice(0, MAX_LOUNGE_PHOTOS);
+}
+
+async function loadLounges(sheetUrl: string): Promise<Lounge[]> {
+  const gid = Netlify.env.get("GOOGLE_SHEET_LOUNGES_GID") || DEFAULT_LOUNGES_GID;
+  try {
+    const response = await fetch(sheetUrl.replace(/gid=\d+/, `gid=${gid}`), { headers: { Accept: "text/csv" } });
+    const text = await response.text();
+    if (!response.ok || /^\s*<(!doctype|html)/i.test(text)) {
+      console.error("Lounges tab skipped", response.status, "(is the Lounges tab published?)");
+      return [];
+    }
+    const rows = parseCsv(text);
+    if (rows.length < 2) return [];
+    const headers = rows[0].map(normalizeHeader);
+    const records = rows.slice(1)
+      .map((values) => Object.fromEntries(headers.map((header, column) => [header, (values[column] || "").trim()])) as Record<string, string>)
+      .filter((record) => record.name);
+    const postcodes = records.map((record) => extractPostcode(record.location || ""));
+    const [{ coordinates, approximate }, photoLists] = await Promise.all([
+      geocodePostcodes(postcodes.filter(Boolean)),
+      Promise.all(records.map((record) => loungePhotos(record.photos || record.photo || record.pictures || record.images || ""))),
+    ]);
+    const seen = new Set<string>();
+    return records.map((record, index) => {
+      const location = record.location || "";
+      const postcode = postcodes[index];
+      let position = postcode ? coordinates.get(postcode) : undefined;
+      let isApproximate = Boolean(postcode && approximate.has(postcode));
+      const namedCity = Object.keys(CITY_CENTRES).find((name) => `${location} ${record.city || ""}`.toLowerCase().includes(name)) || "";
+      if (!position && namedCity) {
+        position = CITY_CENTRES[namedCity];
+        isApproximate = true;
+      }
+      const city = titleCase(record.city || "") || cityFromPostcode(postcode) || (namedCity ? titleCase(namedCity) : "");
+      // The region comes from the postcode, or failing that the city.
+      const cityArea = Object.entries(CITY_BY_AREA).find(([, name]) => name === city)?.[0] || "";
+      const hub = hubFromPostcode(postcode) || HUB_BY_AREA[cityArea] || (city === "London" ? "London" : "") || (city ? "" : "London");
+      const handle = instagramHandle(record.instagram || "");
+      let id = `lounge-${(record.name + " " + postcode).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+      while (seen.has(id)) id += "-2";
+      seen.add(id);
+      return {
+        id,
+        name: record.name.slice(0, 120),
+        cuisine: (record.cuisine || "").slice(0, 120),
+        averageSpend: spendText(record.average_spend || "").slice(0, 40),
+        instagram: handle,
+        instagramUrl: handle ? `https://instagram.com/${handle}` : "",
+        website: websiteUrl(record.website || ""),
+        location: location.slice(0, 200),
+        postcode,
+        city,
+        hub,
+        latitude: position ? position[0] : null,
+        longitude: position ? position[1] : null,
+        approximateLocation: isApproximate,
+        photos: photoLists[index],
+      };
+    }).sort((first, second) => first.name.localeCompare(second.name));
+  } catch (error) {
+    console.error("Lounges tab could not be read", (error as Error).message);
+    return [];
+  }
+}
+
 export default async (request: Request) => {
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405 });
 
-  const debug = new URL(request.url).searchParams.has("debug");
+  const params = new URL(request.url).searchParams;
+  const debug = params.has("debug");
   const sheetUrl = Netlify.env.get("GOOGLE_SHEET_CSV_URL") || DEFAULT_SHEET_URL;
+  const cacheHeaders = { "Cache-Control": debug ? "no-store" : "public, max-age=60, s-maxage=300, stale-while-revalidate=600" };
+
+  // /api/events?type=lounges returns only the lounges.
+  if (params.get("type") === "lounges") {
+    return Response.json({ lounges: await loadLounges(sheetUrl), updatedAt: new Date().toISOString() }, { headers: cacheHeaders });
+  }
+  const loungesPromise = loadLounges(sheetUrl);
   const tabs = (Netlify.env.get("GOOGLE_SHEET_TABS") || DEFAULT_TABS).split(",")
     .map((entry) => entry.trim().split(":"))
     .filter(([gid, hub]) => /^\d+$/.test(gid || "") && hub)
@@ -538,19 +745,14 @@ export default async (request: Request) => {
 
     const payload: Record<string, unknown> = {
       events,
+      lounges: await loungesPromise,
       updatedAt: new Date().toISOString(),
       rowsInSheet: allRecords.length,
       skippedCount: skipped.length,
     };
     if (debug) payload.skipped = skipped;
 
-    return Response.json(payload, {
-      headers: {
-        "Cache-Control": debug
-          ? "no-store"
-          : "public, max-age=60, s-maxage=300, stale-while-revalidate=600",
-      },
-    });
+    return Response.json(payload, { headers: cacheHeaders });
   } catch (error) {
     console.error("Unable to read the event sheet", error instanceof Error ? error.message : "Unknown error");
     return Response.json({ error: "The event sheet could not be loaded right now." }, { status: 502 });

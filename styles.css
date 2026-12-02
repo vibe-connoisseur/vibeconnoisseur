@@ -2045,3 +2045,43 @@ body.hub-open { overflow: hidden; }
   .hub-button { padding: 0 6px; font-size: 12px; }
   .hub-button span { max-width: 74px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+
+/* ---------- Lounges ---------- */
+.lounge-section { margin: 26px 0 8px; }
+.lounge-rail { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 72%); gap: 12px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.lounge-rail::-webkit-scrollbar { display: none; }
+.lounge-rail .lounge-card { scroll-snap-align: start; }
+.lounge-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.lounge-card { display: grid; align-content: start; gap: 8px; padding: 16px; border: 1px solid var(--line); border-top: 4px solid #3e86ff; background: var(--panel); color: var(--paper); }
+.lounge-kicker { margin: 0; color: #3e86ff; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+.lounge-card h3 { margin: 0; font-size: 22px; line-height: 1.05; text-transform: uppercase; }
+.lounge-facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.lounge-facts span { padding: 4px 8px; border: 1px solid var(--line); font-size: 12px; text-transform: uppercase; }
+.lounge-location { margin: 0; color: var(--muted); font-size: 13px; }
+.lounge-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.lounge-link { display: inline-flex; align-items: center; gap: 4px; padding: 9px 12px; border: 1px solid var(--paper); background: none; color: var(--paper); font: inherit; font-size: 13px; text-transform: uppercase; text-decoration: none; cursor: pointer; }
+.lounge-link svg { width: 12px; fill: none; stroke: currentColor; stroke-width: 2; }
+.lounge-link:hover, .lounge-link:focus-visible { color: var(--ink); background: #ffb400; border-color: #ffb400; outline: none; }
+.lounge-filters { display: flex; gap: 8px; overflow-x: auto; margin: 0 0 14px; scrollbar-width: none; }
+.lounge-filters::-webkit-scrollbar { display: none; }
+.lounge-filters button { flex: 0 0 auto; padding: 8px 12px; border: 1px solid var(--line); background: none; color: var(--paper); font: inherit; font-size: 13px; text-transform: uppercase; cursor: pointer; }
+.lounge-filters button.is-active { color: var(--ink); background: #ffb400; border-color: #ffb400; }
+.lounge-marker { width: 18px; height: 18px; margin: 2px; background: #3e86ff; border: 3px solid #101109; transform: rotate(45deg); box-shadow: 0 0 0 2px #3e86ff; }
+.lounge-card.has-photos { padding-top: 0; }
+.lounge-gallery { position: relative; margin: 0 -16px 4px; aspect-ratio: 4 / 3; background: #1b1c14; overflow: hidden; }
+.lounge-gallery-track { display: flex; height: 100%; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-x: contain; }
+.lounge-gallery-track::-webkit-scrollbar { display: none; }
+.lounge-gallery-track img { flex: 0 0 100%; width: 100%; height: 100%; object-fit: cover; scroll-snap-align: start; display: block; }
+.lounge-gallery-count { position: absolute; right: 8px; bottom: 8px; padding: 3px 8px; background: rgba(16, 17, 9, 0.8); color: var(--paper); font-size: 12px; text-transform: uppercase; pointer-events: none; }
+.lounge-gallery-step { position: absolute; top: 50%; width: 34px; height: 34px; margin-top: -17px; border: 0; background: rgba(16, 17, 9, 0.75); color: var(--paper); font-size: 24px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+.lounge-gallery-step.is-prev { left: 8px; }
+.lounge-gallery-step.is-next { right: 8px; }
+.lounge-gallery:hover .lounge-gallery-step, .lounge-gallery-step:focus-visible { opacity: 1; }
+.lounge-gallery-step:hover { background: #ffb400; color: #101109; }
+@media (hover: none) { .lounge-gallery-step { display: none; } }
+.lounge-popup .popup-facts { gap: 5px; margin-bottom: 10px; }
+.lounge-popup .popup-facts span { padding: 3px 6px; font-size: 11px; }
+.lounge-popup-photo { display: block; width: 100%; height: 80px; object-fit: cover; margin: 0 0 8px; }
+.lounge-popup .popup-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.lounge-popup .popup-action { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; color: var(--ink); white-space: nowrap; text-decoration: none; letter-spacing: .04em; }
+.lounge-popup .popup-action svg { width: 11px; fill: none; stroke: currentColor; stroke-width: 2; }
