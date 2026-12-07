@@ -5,9 +5,12 @@
   const capacitor = window.Capacitor;
   const isNative = Boolean(capacitor && capacitor.isNativePlatform && capacitor.isNativePlatform());
   const plugins = (capacitor && capacitor.Plugins) || {};
+  const platform = isNative && capacitor.getPlatform ? capacitor.getPlatform() : "web";
+  const isIos = platform === "ios";
+  const isAndroid = platform === "android";
   const SITE_URL = "https://vibeconnoisseur.netlify.app";
 
-  if (isNative) document.documentElement.classList.add("is-native");
+  if (isNative) document.documentElement.classList.add("is-native", `is-${platform}`);
 
   async function haptic(style = "LIGHT") {
     try {
@@ -143,10 +146,11 @@
   }
 
   // Push notifications (friends' activity). Asks permission once, then hands
-  // the phone's token to onToken. Only in the iPhone app.
+  // the phone's token to onToken. Only in the iPhone app for now: Android push
+  // needs Firebase, which isn't set up, so the plugin is left out there.
   let pushTokenListener = null;
   async function registerPush(onToken) {
-    if (!isNative || !plugins.PushNotifications) return false;
+    if (!isIos || !plugins.PushNotifications) return false;
     try {
       let permission = await plugins.PushNotifications.checkPermissions();
       if (permission.receive === "prompt" || permission.receive === "prompt-with-rationale") {
@@ -310,7 +314,10 @@
     onPushReceived,
     hasMediaPicker: () => Boolean(mediaPicker()),
     pickMedia,
-    canUseApple: isNative && Boolean(plugins.SignInWithApple),
+    canUseApple: isIos && Boolean(plugins.SignInWithApple),
+    platform,
+    isIos,
+    isAndroid,
     // The app routes fetch through native code. Supabase allows browser
     // requests, so it can use the web view's own fetch.
     webFetch: (window.CapacitorWebFetch || window.fetch).bind(window),

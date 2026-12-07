@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Where\'s The Vibe</string>
+    <string name="title_activity_main">Where\'s The Vibe</string>
+    <string name="package_name">com.vibeconnoisseur.wheresthevibe</string>
+    <string name="custom_url_scheme">com.vibeconnoisseur.wheresthevibe</string>
+</resources>

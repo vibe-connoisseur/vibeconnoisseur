@@ -56,3 +56,53 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: true
+
+  android-google-play:
+    name: Android app to Google Play
+    max_build_duration: 45
+    instance_type: linux_x2
+    # Started by hand from codemagic.io for now. Once the app is set up in
+    # Google Play, this can build on every merge like the iPhone app.
+    environment:
+      android_signing:
+        # The name given to the upload key in Codemagic (Team settings >
+        # Code signing identities > Android keystores). Must match exactly.
+        - wtv_upload_key
+      groups:
+        # Holds GCLOUD_SERVICE_ACCOUNT_CREDENTIALS (the Google Play service account JSON).
+        - google_play
+      vars:
+        PACKAGE_NAME: com.vibeconnoisseur.wheresthevibe
+        ANDROID_VERSION_NAME: 1.0.0
+      node: 22
+      java: 21
+    scripts:
+      - name: Install packages
+        script: npm ci
+      - name: Build the app files
+        script: |
+          npm run build
+          npx cap sync android
+      - name: Set the version code
+        script: |
+          # Every Play upload needs a higher version code than the last.
+          LATEST=$(google-play get-latest-build-number --package-name "$PACKAGE_NAME" 2>/dev/null || echo 0)
+          case "$LATEST" in ''|*[!0-9]*) LATEST=0 ;; esac
+          NEXT=$((LATEST + 1))
+          if [ "$NEXT" -le "$BUILD_NUMBER" ]; then NEXT=$((BUILD_NUMBER + 1)); fi
+          echo "ANDROID_VERSION_CODE=$NEXT" >> $CM_ENV
+          echo "Version $ANDROID_VERSION_NAME ($NEXT)"
+      - name: Build the Android app
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew bundleRelease
+    artifacts:
+      - android/app/build/outputs/bundle/release/*.aab
+    publishing:
+      google_play:
+        credentials: $GCLOUD_SERVICE_ACCOUNT_CREDENTIALS
+        # Closed testing. Google needs 12 testers here for 14 days before the
+        # app can go public. The very first upload has to be done by hand in
+        # Play Console; after that Codemagic uploads each build here.
+        track: alpha
