@@ -7,6 +7,19 @@
     "contentInset": "never",
     "backgroundColor": "#11120f"
   },
+  "android": {
+    "backgroundColor": "#11120f",
+    "includePlugins": [
+      "@capacitor/browser",
+      "@capacitor/geolocation",
+      "@capacitor/haptics",
+      "@capacitor/local-notifications",
+      "@capacitor/preferences",
+      "@capacitor/share",
+      "@capacitor/splash-screen",
+      "@capacitor/status-bar"
+    ]
+  },
   "plugins": {
     "CapacitorHttp": {
       "enabled": true

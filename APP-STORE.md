@@ -47,4 +47,4 @@ Website changes go live as usual. To update the app, start the Codemagic workflo
 
 - Vibe Approved listings are sold to organisers through Stripe on the website, not inside the app, which keeps the app outside Apple's in-app purchase rules.
 - The app icon is generated from `resources/icon-only.png` (1024 x 1024). Replace that file with a sharper 1024 px logo and run `npm run icons` for a crisper icon.
-- Android uses the same code: run `npx cap add android` when ready for Google Play.
+- Android uses the same code. See `GOOGLE-PLAY.md`.

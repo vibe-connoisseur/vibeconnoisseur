@@ -864,7 +864,7 @@
         ${toggle("reminderDayBefore", "The day before", "6pm the evening before", prefs.reminderDayBefore)}
         ${toggle("reminderOnDay", "On the day", "Midday on the day of the event", prefs.reminderOnDay)}
         ${toggle("reminderThreeDays", "3 days before", "6pm, three days before the event", prefs.reminderThreeDays)}
-        ${native.isNative ? "" : '<p class="drawer-fine">Reminders arrive as notifications in the iPhone app.</p>'}
+        ${native.isNative ? "" : '<p class="drawer-fine">Reminders arrive as notifications in the iPhone and Android apps.</p>'}
         <p class="drawer-fine">${signedIn() ? "Saved to your account." : "Saved on this device. Sign in to keep them everywhere."}</p>
       </form>`;
   }
@@ -908,8 +908,10 @@
 
         <h3 class="drawer-heading">Notifications</h3>
         <p class="drawer-fine">${native.isNative
-          ? "Choose which reminders you get in Preferences. To switch notifications off completely, use your iPhone's Settings, then Notifications, then Where's The Vibe."
-          : "Reminders are sent by the iPhone app."}</p>
+          ? (native.isAndroid
+            ? "Choose which reminders you get in Preferences. To switch notifications off completely, use your phone's Settings, then Apps, then Where's The Vibe, then Notifications."
+            : "Choose which reminders you get in Preferences. To switch notifications off completely, use your iPhone's Settings, then Notifications, then Where's The Vibe.")
+          : "Reminders are sent by the iPhone and Android apps."}</p>
         <button type="button" class="drawer-secondary" data-view="preferences">Reminder preferences</button>
 
         <h3 class="drawer-heading">About</h3>
